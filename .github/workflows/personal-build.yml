@@ -1,0 +1,50 @@
+name: Build simplewall 3.8.5 (x64)
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      # Later simplewall revisions require APIs missing from the published SDK.
+      - name: Check out simplewall 3.8.5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: b0b438e3d7293ab96ecd7922dd493c85e17d3609
+          path: simplewall
+          persist-credentials: false
+
+      - name: Check out the matching routine SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: henrypp/routine
+          ref: 9e1357364e0e23e56adeed443ae7419c9659d43f
+          path: routine
+          persist-credentials: false
+
+      - name: Restore C++/WinRT and build Release x64
+        working-directory: simplewall
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products * -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild\Current\Bin\MSBuild.exe'
+          if (!$msbuild) { throw 'Visual Studio 2022 C++ build tools are required.' }
+          & $msbuild simplewall.sln -restore -p:RestorePackagesConfig=true -p:RestoreSources=https://api.nuget.org/v3/index.json -p:Configuration=Release -p:Platform=x64 -verbosity:minimal
+          exit $LASTEXITCODE
+
+      - name: Package the portable build with automatic updates disabled
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path portable | Out-Null
+          Copy-Item -LiteralPath simplewall/bin/64/simplewall.exe, simplewall/bin/simplewall.lng, simplewall/LICENSE -Destination portable
+          Set-Content -LiteralPath portable/simplewall.ini -Encoding unicode -Value '[simplewall]', 'CheckUpdatesPeriod=0'
+
+      - name: Upload portable build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simplewall-3.8.5-windows-x64
+          path: portable/
+          if-no-files-found: error
